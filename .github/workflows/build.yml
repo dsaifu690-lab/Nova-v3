@@ -1,4 +1,4 @@
-name: Build APK
+name: Build Frame APK
 on:
   push:
   workflow_dispatch:
@@ -9,7 +9,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Unpack project
         run: |
-          z=$(ls nova-v*.zip | sort -V | tail -1)
+          z=$(ls frame-v*.zip | sort -V | tail -1)
           echo "Using $z"
           unzip -o "$z" -d project
       - uses: actions/setup-java@v5
@@ -27,5 +27,5 @@ jobs:
           gradle assembleDebug --no-daemon
       - uses: actions/upload-artifact@v4
         with:
-          name: Nova-apk
+          name: Frame-apk
           path: project/**/app-debug.apk
