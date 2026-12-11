@@ -1,17 +1,8 @@
-name: Build Nova APK
+name: Build LiquidCam Nothing Phone (3) APK
 
 on:
   push:
   workflow_dispatch:
-    inputs:
-      ai_name:
-        description: 'Custom AI Name (e.g., Nova AI, Jarvis, Atlas)'
-        required: false
-        default: 'Nova AI'
-      version_code:
-        description: 'Version Code (e.g., 14)'
-        required: false
-        default: '14'
 
 jobs:
   build:
@@ -21,46 +12,11 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Unpack latest project ZIP
+      - name: Unpack latest Nothing Phone (3) project ZIP
         run: |
-          z=$(ls nova-v*.zip | sort -V | tail -1)
-          echo "Using $z"
+          z=$(ls liquidcam-nothing3-v*.zip | sort -V | tail -1)
+          echo "Using archive: $z"
           unzip -o "$z" -d project
-
-      - name: Apply Custom AI Name & Version
-        run: |
-          s=$(find project -name settings.gradle.kts | head -1)
-          root=$(dirname "$s")
-          AI_NAME="${{ github.event.inputs.ai_name || 'Nova AI' }}"
-          VER="${{ github.event.inputs.version_code || '14' }}"
-          sed -i "s/android:label=\"[^\"]*\"/android:label=\"$AI_NAME\"/g" "$root/app/src/main/AndroidManifest.xml"
-          sed -i "s/versionCode = [0-9]*/versionCode = $VER/g" "$root/app/build.gradle.kts"
-          sed -i "s/versionName = \"[^\"]*\"/versionName = \"$VER.0\"/g" "$root/app/build.gradle.kts"
-
-      - name: Download the open-source wake-word model
-        run: |
-          s=$(find project -name settings.gradle.kts | head -1)
-          d=$(dirname "$s")/app/src/main/assets
-          mkdir -p "$d"
-          cd "$d"
-          ok=0
-          for u in https://alphacephei.com/vosk/models/vosk-model-small-en-in-0.4.zip https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip; do
-            if curl -fL --retry 3 -o model.zip "$u"; then
-              rm -rf tmpm && mkdir tmpm && unzip -q model.zip -d tmpm
-              inner=$(ls tmpm | head -1)
-              rm -rf model-en-us && mv "tmpm/$inner" model-en-us
-              echo ok > model-en-us/ready
-              rm -rf tmpm model.zip
-              ok=1
-              break
-            fi
-          done
-          if [ "$ok" != "1" ]; then
-            mkdir -p model-en-us
-            echo missing > model-en-us/missing
-          fi
-          echo "model ok=$ok"
-          du -sh model-en-us
 
       - name: Set up JDK 17
         uses: actions/setup-java@v5
@@ -76,17 +32,15 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: 8.2
+          gradle-version: 8.9
 
-      - name: Build APK
+      - name: Build Debug APK
         run: |
-          s=$(find project -name settings.gradle.kts | head -1)
-          echo "Found project at: $s"
-          cd "$(dirname "$s")"
+          cd project
           gradle assembleDebug --no-daemon
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Nova-v14-apk
-          path: project/**/app-debug.apk
+          name: LiquidCam-NothingPhone3-APK
+          path: project/app/build/outputs/apk/debug/app-debug.apk
