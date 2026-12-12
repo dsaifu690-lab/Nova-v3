@@ -1,70 +1,80 @@
-name: Build NothingiOS APK
-
+name: Build APK
 on:
   push:
-    branches: [ main, master ]
-  pull_request:
-    branches: [ main, master ]
   workflow_dispatch:
-
 jobs:
-  build:
+  find:
     runs-on: ubuntu-latest
-
+    outputs:
+      zips: ${{ steps.pick.outputs.zips }}
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Prepare Project Directory
-        id: prep
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: pick
         run: |
-          if [ ! -f "settings.gradle.kts" ] && [ ! -f "settings.gradle" ]; then
-            ZIP_FILE=$(find . -maxdepth 2 -name "*.zip" | head -n 1)
-            if [ -n "$ZIP_FILE" ]; then
-              echo "Extracting $ZIP_FILE..."
-              unzip -qo "$ZIP_FILE" -d extracted_project
-            fi
+          changed=$(git diff --name-only --diff-filter=AM HEAD~1 HEAD 2>/dev/null | grep -E '\.zip$' | grep -v '/' || true)
+          if [ -z "$changed" ]; then
+            best=0
+            for f in *.zip; do
+              [ -e "$f" ] || continue
+              t=$(git log -1 --format=%ct -- "$f" 2>/dev/null)
+              [ -z "$t" ] && t=0
+              if [ "$t" -ge "$best" ]; then best=$t; changed="$f"; fi
+            done
           fi
-
-          SETTINGS_PATH=$(find . -maxdepth 4 \( -name "settings.gradle.kts" -o -name "settings.gradle" \) | head -n 1)
-          if [ -z "$SETTINGS_PATH" ]; then
-            echo "ERROR: Could not find settings.gradle.kts anywhere in repository!"
-            ls -la
-            exit 1
+          json=$(printf '%s\n' "$changed" | jq -R -s -c 'split("\n") | map(select(length>0))')
+          echo "Projects to build: $json"
+          echo "zips=$json" >> "$GITHUB_OUTPUT"
+  build:
+    needs: find
+    if: needs.find.outputs.zips != '[]'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        zip: ${{ fromJson(needs.find.outputs.zips) }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unpack project
+        env:
+          ZIP: ${{ matrix.zip }}
+        run: |
+          echo "Building $ZIP"
+          mkdir project
+          unzip -q -o "$ZIP" -d project
+          s=$(find project -name settings.gradle.kts -o -name settings.gradle | head -1)
+          if [ -z "$s" ]; then echo "No Gradle project found in $ZIP"; exit 1; fi
+          echo "ROOT=$(dirname "$s")" >> "$GITHUB_ENV"
+          name=$(basename "$ZIP" .zip | tr -c 'A-Za-z0-9._-' '-')
+          echo "ART=$name" >> "$GITHUB_ENV"
+      - name: Project setup script (optional)
+        run: |
+          cd "$ROOT"
+          if [ -f prebuild.sh ]; then
+            echo "Running prebuild.sh"
+            bash prebuild.sh
           fi
-
-          PROJECT_DIR=$(dirname "$SETTINGS_PATH")
-          echo "Found Gradle root at: $PROJECT_DIR"
-          echo "project_dir=$PROJECT_DIR" >> $GITHUB_OUTPUT
-
-      - name: Set up JDK 17
-        uses: actions/setup-java@v4
-        with:
-          java-version: '17'
-          distribution: 'temurin'
-
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v4
-        with:
-          packages: 'platform-tools'
-
-      - name: Install Android SDK 35 & Build Tools
+      - name: Choose Gradle version
         run: |
-          yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager "platforms;android-35" "build-tools;35.0.0"
-
-      - name: Install Gradle 8.9
-        run: |
-          curl -fsSL https://services.gradle.org/distributions/gradle-8.9-bin.zip -o gradle-8.9-bin.zip
-          unzip -q gradle-8.9-bin.zip -d /opt/gradle
-          echo "/opt/gradle/gradle-8.9/bin" >> $GITHUB_PATH
-
-      - name: Build Debug APK
-        working-directory: ${{ steps.prep.outputs.project_dir }}
-        run: gradle assembleDebug --no-daemon --stacktrace
-
-      - name: Upload NothingiOS Debug APK
-        uses: actions/upload-artifact@v4
+          cd "$ROOT"
+          v=8.2
+          if [ -f gradle-version.txt ]; then v=$(tr -d ' \r\n' < gradle-version.txt); fi
+          echo "GV=$v" >> "$GITHUB_ENV"
+      - uses: actions/setup-java@v5
         with:
-          name: NothingiOS-debug-apk
-          path: ${{ steps.prep.outputs.project_dir }}/app/build/outputs/apk/debug/app-debug.apk
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: ${{ env.GV }}
+      - name: Build
+        run: |
+          cd "$ROOT"
+          gradle assembleDebug --no-daemon
+      - name: APK size
+        run: ls -lh "$ROOT"/app/build/outputs/apk/debug/ || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.ART }}
+          path: ${{ env.ROOT }}/**/*-debug.apk
